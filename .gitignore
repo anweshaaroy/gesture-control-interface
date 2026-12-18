@@ -1,0 +1,17 @@
+﻿venv/
+__pycache__/
+*.pyc
+.DS_Store
+*.pkl
+*.onnx
+data/*.csv
+!data/.gitkeep
+
+# Secrets & Personal Keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets.*
+config.local.*
