@@ -15,3 +15,6 @@ data/*.csv
 *.pem
 secrets.*
 config.local.*
+
+# Local AI planning docs
+.planning/
