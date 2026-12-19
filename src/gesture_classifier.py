@@ -7,7 +7,10 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import joblib
+import numpy as np
 
 Landmark = Tuple[int, int, int, float]
 
@@ -136,6 +139,51 @@ class RuleGestureClassifier:
             fingers_up=fingers_up,
             palm_width=palm_width,
         )
+
+
+_DEFAULT_ML_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "gesture_model.pkl"
+
+
+class MLGestureClassifier:
+    """Scikit-learn (.pkl) gesture classifier operating on 63D normalized vectors."""
+
+    def __init__(self, model_path: Optional[str | Path] = None) -> None:
+        self.model_path = Path(model_path) if model_path is not None else _DEFAULT_ML_MODEL_PATH
+        self._model: Any = None
+        self.available: bool = False
+        self._load_model()
+
+    def _load_model(self) -> None:
+        if not self.model_path.exists():
+            self._model = None
+            self.available = False
+            return
+        try:
+            model = joblib.load(self.model_path)
+            if hasattr(model, "n_jobs"):
+                model.n_jobs = 1
+            self._model = model
+            self.available = True
+        except Exception:
+            self._model = None
+            self.available = False
+
+    def predict(self, vec_63: Optional[np.ndarray]) -> Tuple[str, float]:
+        """Predict ``(label, confidence)`` from a 63D normalized landmark vector."""
+        if vec_63 is None:
+            return "NO_HAND", 0.0
+        if not self.available or self._model is None:
+            return "UNKNOWN", 0.0
+
+        features = np.asarray(vec_63, dtype=np.float32).reshape(1, -1)
+        if hasattr(self._model, "predict_proba"):
+            probs = self._model.predict_proba(features)[0]
+            best_idx = int(np.argmax(probs))
+            label = str(self._model.classes_[best_idx])
+            return label, float(probs[best_idx])
+
+        label = str(self._model.predict(features)[0])
+        return label, 1.0
 
 
 if __name__ == "__main__":
