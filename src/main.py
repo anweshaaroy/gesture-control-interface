@@ -33,6 +33,7 @@ BOX_X2, BOX_Y2 = 540, 380
 
 DRAG_HOLD_SEC = 0.35
 SWIPE_BANNER_SEC = 1.0
+MIN_ML_CONFIDENCE = 0.70
 
 
 def _darken_strip(frame: np.ndarray, y1: int, y2: int, alpha: float = 0.55) -> None:
@@ -257,8 +258,14 @@ def main() -> None:
                 mode = MODES[mode_idx]
                 if use_ml and ml_classifier.available and positions:
                     vec_63 = tracker.get_normalized_vector(hand_idx=0)
-                    gesture, ml_conf = ml_classifier.predict(vec_63)
-                    classifier_tag = f"ML ({ml_conf:.2f})"
+                    ml_label, ml_conf = ml_classifier.predict(vec_63)
+                    tag_prefix = ml_classifier.backend.upper()
+                    if ml_conf >= MIN_ML_CONFIDENCE:
+                        gesture = ml_label
+                        classifier_tag = f"{tag_prefix} ({ml_conf:.2f})"
+                    else:
+                        gesture = res.label
+                        classifier_tag = f"{tag_prefix}->Rule ({ml_conf:.2f})"
                 else:
                     gesture = res.label
                     classifier_tag = "Rule"

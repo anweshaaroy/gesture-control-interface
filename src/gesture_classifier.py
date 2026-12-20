@@ -142,48 +142,92 @@ class RuleGestureClassifier:
 
 
 _DEFAULT_ML_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "gesture_model.pkl"
+_DEFAULT_ONNX_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "gesture_model.onnx"
 
 
 class MLGestureClassifier:
-    """Scikit-learn (.pkl) gesture classifier operating on 63D normalized vectors."""
+    """ONNX Runtime (.onnx) / scikit-learn (.pkl) gesture classifier on 63D vectors."""
 
     def __init__(self, model_path: Optional[str | Path] = None) -> None:
-        self.model_path = Path(model_path) if model_path is not None else _DEFAULT_ML_MODEL_PATH
+        self._explicit_path = Path(model_path) if model_path is not None else None
+        self.model_path = self._explicit_path or _DEFAULT_ONNX_MODEL_PATH
         self._model: Any = None
+        self._ort_session: Any = None
+        self._ort_input_name: str = ""
+        self.backend: str = "none"
         self.available: bool = False
         self._load_model()
 
-    def _load_model(self) -> None:
-        if not self.model_path.exists():
-            self._model = None
-            self.available = False
-            return
+    def _try_load_onnx(self, path: Path) -> bool:
+        if not path.exists():
+            return False
         try:
-            model = joblib.load(self.model_path)
+            import onnxruntime as ort
+
+            session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            self._ort_session = session
+            self._ort_input_name = session.get_inputs()[0].name
+            self.model_path = path
+            self.backend = "onnx"
+            self.available = True
+            return True
+        except Exception:
+            self._ort_session = None
+            return False
+
+    def _try_load_pkl(self, path: Path) -> bool:
+        if not path.exists():
+            return False
+        try:
+            model = joblib.load(path)
             if hasattr(model, "n_jobs"):
                 model.n_jobs = 1
             self._model = model
+            self.model_path = path
+            self.backend = "pkl"
             self.available = True
+            return True
         except Exception:
             self._model = None
-            self.available = False
+            return False
+
+    def _load_model(self) -> None:
+        if self._explicit_path is not None:
+            if self._explicit_path.suffix.lower() == ".onnx":
+                self._try_load_onnx(self._explicit_path)
+            else:
+                self._try_load_pkl(self._explicit_path)
+            return
+
+        # Default: prefer fast ONNX Runtime (0.026 ms), fall back to .pkl
+        if not self._try_load_onnx(_DEFAULT_ONNX_MODEL_PATH):
+            self._try_load_pkl(_DEFAULT_ML_MODEL_PATH)
 
     def predict(self, vec_63: Optional[np.ndarray]) -> Tuple[str, float]:
         """Predict ``(label, confidence)`` from a 63D normalized landmark vector."""
         if vec_63 is None:
             return "NO_HAND", 0.0
-        if not self.available or self._model is None:
+        if not self.available:
             return "UNKNOWN", 0.0
 
         features = np.asarray(vec_63, dtype=np.float32).reshape(1, -1)
-        if hasattr(self._model, "predict_proba"):
-            probs = self._model.predict_proba(features)[0]
-            best_idx = int(np.argmax(probs))
-            label = str(self._model.classes_[best_idx])
-            return label, float(probs[best_idx])
 
-        label = str(self._model.predict(features)[0])
-        return label, 1.0
+        if self.backend == "onnx" and self._ort_session is not None:
+            out = self._ort_session.run(None, {self._ort_input_name: features})
+            label = str(out[0][0])
+            conf = float(np.max(out[1][0])) if len(out) > 1 else 1.0
+            return label, conf
+
+        if self._model is not None:
+            if hasattr(self._model, "predict_proba"):
+                probs = self._model.predict_proba(features)[0]
+                best_idx = int(np.argmax(probs))
+                label = str(self._model.classes_[best_idx])
+                return label, float(probs[best_idx])
+            label = str(self._model.predict(features)[0])
+            return label, 1.0
+
+        return "UNKNOWN", 0.0
 
 
 if __name__ == "__main__":
