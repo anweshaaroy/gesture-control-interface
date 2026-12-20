@@ -43,6 +43,8 @@ def _darken_strip(frame: np.ndarray, y1: int, y2: int, alpha: float = 0.55) -> N
 
 def _draw_pointer_overlay(
     frame: np.ndarray,
+    mode: str,
+    pinch_dist: float,
     cursor_pt: Optional[Tuple[int, int]],
     thumb_pt: Optional[Tuple[int, int]],
     gesture: str,
@@ -50,13 +52,18 @@ def _draw_pointer_overlay(
     sx: float,
     sy: float,
 ) -> None:
-    """Draw anti-aliased fingertip target dot and thumb-index pinch indicator."""
-    if cursor_pt is None:
-        return
+    """Draw anti-aliased fingertip target dot and contextual pinch indicator."""
+    if cursor_pt is None or gesture not in ("POINTING", "PINCH", "FIST"):
+        if mode != "VOLUME" or cursor_pt is None:
+            return
 
     ix, iy = int(cursor_pt[0] * sx), int(cursor_pt[1] * sy)
 
-    if thumb_pt is not None:
+    show_pinch_line = (
+        thumb_pt is not None
+        and (mode == "VOLUME" or gesture == "PINCH" or is_dragging or pinch_dist < 60.0)
+    )
+    if show_pinch_line and thumb_pt is not None:
         tx, ty = int(thumb_pt[0] * sx), int(thumb_pt[1] * sy)
         if is_dragging:
             pinch_color = (0, 140, 255)
@@ -103,6 +110,8 @@ def _draw_hud(
 
     _draw_pointer_overlay(
         frame=frame,
+        mode=mode,
+        pinch_dist=pinch_dist,
         cursor_pt=cursor_pt,
         thumb_pt=thumb_pt,
         gesture=gesture,
@@ -183,10 +192,10 @@ def _draw_hud(
 
     cv2.putText(
         frame,
-        "Keys: [1-4] Mode | [m] Mode | [c] Clf | [f] Filter | [q] Quit",
+        "Keys: [1-4] Mode | [m] Mode | [c] Clf | [f] Filter | [l] Skel | [q] Quit",
         (18, h - int(12 * sy)),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.58,
+        0.54,
         (235, 235, 235),
         1,
         cv2.LINE_AA,
@@ -205,9 +214,10 @@ def main() -> None:
 
     mode_idx = 0
     smoother_idx = 0
+    show_landmarks = True
     smoother = create_smoother(SMOOTHER_NAMES[smoother_idx])
-    hud_index_smoother = OneEuroFilter(min_cutoff=1.2, beta=0.01, d_cutoff=1.0)
-    hud_thumb_smoother = OneEuroFilter(min_cutoff=1.2, beta=0.01, d_cutoff=1.0)
+    hud_index_smoother = OneEuroFilter(min_cutoff=0.35, beta=0.005, d_cutoff=1.0)
+    hud_thumb_smoother = OneEuroFilter(min_cutoff=0.35, beta=0.005, d_cutoff=1.0)
     classifier = RuleGestureClassifier(pinch_activate_px=25.0, pinch_release_px=40.0)
     ml_classifier = MLGestureClassifier()
     use_ml = False
@@ -217,6 +227,8 @@ def main() -> None:
     pinch_start_time: Optional[float] = None
     drag_engaged = False
     prev_scroll_y: Optional[float] = None
+    last_cursor_xy: Optional[Tuple[float, float]] = None
+    last_hud_cursor: Optional[Tuple[int, int]] = None
     last_volume_scalar: Optional[float] = None
     last_swipe_event: Optional[str] = None
     last_swipe_time: float = 0.0
@@ -231,7 +243,7 @@ def main() -> None:
                     break
 
                 frame = cv2.flip(frame, 1)
-                tracker.find_hands(frame, draw=True)
+                tracker.find_hands(frame, draw=show_landmarks)
 
                 positions = tracker.get_positions(frame, hand_idx=0)
                 handedness = tracker.get_handedness(hand_idx=0)
@@ -255,9 +267,11 @@ def main() -> None:
                     actions.release_all()
                     smoother.reset()
                     swipe_detector.reset()
+                    last_cursor_xy = None
                     if gesture == "NO_HAND":
                         hud_index_smoother.reset()
                         hud_thumb_smoother.reset()
+                        last_hud_cursor = None
                     pinch_start_time = None
                     drag_engaged = False
                     prev_scroll_y = None
@@ -269,6 +283,10 @@ def main() -> None:
                         raw_sx = float(np.interp(ix, [BOX_X1, BOX_X2], [0, actions.screen_width - 1]))
                         raw_sy = float(np.interp(iy, [BOX_Y1, BOX_Y2], [0, actions.screen_height - 1]))
                         sx, sy = smoother.update(raw_sx, raw_sy, t=now)
+                        if last_cursor_xy is not None and np.hypot(sx - last_cursor_xy[0], sy - last_cursor_xy[1]) < 10.0:
+                            sx, sy = last_cursor_xy
+                        else:
+                            last_cursor_xy = (sx, sy)
 
                         if gesture == "PINCH":
                             prev_scroll_y = None
@@ -340,7 +358,12 @@ def main() -> None:
                 if positions:
                     h_ix, h_iy = hud_index_smoother.update(positions[8][1], positions[8][2], t=now)
                     h_tx, h_ty = hud_thumb_smoother.update(positions[4][1], positions[4][2], t=now)
-                    cursor_pt = (int(round(h_ix)), int(round(h_iy)))
+                    cand_pt = (int(round(h_ix)), int(round(h_iy)))
+                    if last_hud_cursor is not None and np.hypot(cand_pt[0] - last_hud_cursor[0], cand_pt[1] - last_hud_cursor[1]) < 4.0:
+                        cursor_pt = last_hud_cursor
+                    else:
+                        cursor_pt = cand_pt
+                        last_hud_cursor = cand_pt
                     thumb_pt = (int(round(h_tx)), int(round(h_ty)))
                 else:
                     cursor_pt = None
@@ -380,6 +403,8 @@ def main() -> None:
                 elif key == ord("f"):
                     smoother_idx = (smoother_idx + 1) % len(SMOOTHER_NAMES)
                     smoother = create_smoother(SMOOTHER_NAMES[smoother_idx])
+                elif key == ord("l"):
+                    show_landmarks = not show_landmarks
 
         except pyautogui.FailSafeException:
             print("PyAutoGUI FailSafe triggered (cursor moved to screen corner). Exiting safely.")
