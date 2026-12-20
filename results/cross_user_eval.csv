@@ -1,0 +1,11 @@
+eval_mode,fold,model,accuracy,macro_f1,test_samples
+Within-Subject 5-Fold,fold_1,RandomForest,1.0,1.0,300
+Within-Subject 5-Fold,fold_1,MLP,0.996667,0.996666,300
+Within-Subject 5-Fold,fold_2,RandomForest,1.0,1.0,300
+Within-Subject 5-Fold,fold_2,MLP,1.0,1.0,300
+Within-Subject 5-Fold,fold_3,RandomForest,1.0,1.0,300
+Within-Subject 5-Fold,fold_3,MLP,0.983333,0.983189,300
+Within-Subject 5-Fold,fold_4,RandomForest,1.0,1.0,300
+Within-Subject 5-Fold,fold_4,MLP,0.996667,0.996666,300
+Within-Subject 5-Fold,fold_5,RandomForest,0.996667,0.996666,300
+Within-Subject 5-Fold,fold_5,MLP,0.996667,0.996666,300
