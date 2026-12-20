@@ -21,7 +21,7 @@ A real-time, touch-free desktop control system that translates webcam hand landm
 
 ## 🌍 Overview
 
-**Gesture Control Interface** bridges real-time computer vision and desktop Human–Computer Interaction (HCI) without requiring a GPU, paid APIs, or internet connectivity. Using **MediaPipe Hands (`HandLandmarker`)**, each frame extracts 21 3D hand landmarks, normalizes them into a **wrist-centered, palm-scaled 63D feature vector**, classifies postures via either a deterministic geometric baseline or a trained ML model, stabilizes pointer trajectories using an **adaptive One Euro Filter**, and dispatches guarded OS actions through **PyAutoGUI** and **Windows Core Audio (`pycaw`)**.
+**Gesture Control Interface** bridges real-time computer vision and desktop Human–Computer Interaction (HCI) without requiring a GPU, paid APIs, or internet connectivity. Using **MediaPipe Hands (`HandLandmarker`)**, each frame extracts 21 3D hand landmarks, normalizes them into a **wrist-centered, palm-scaled 63D feature vector**, classifies postures via either a deterministic geometric baseline or a live **ONNX Runtime (`0.026 ms`) / scikit-learn** model with a `0.70` confidence fallback guard, stabilizes pointer trajectories using an **adaptive One Euro Filter + `10 px` deadzone**, renders a crisp **`960×720` resizable anti-aliased HUD**, and dispatches guarded OS actions through **PyAutoGUI** and **Windows Core Audio (`pycaw`)**.
 
 ---
 
@@ -29,12 +29,12 @@ A real-time, touch-free desktop control system that translates webcam hand landm
 
 | Feature | Description |
 | :--- | :--- |
-| **Touch-Free Cursor Control** | Maps an ergonomic active bounding box (`100, 70 → 540, 380`) inside the `640×480` mirrored webcam frame to full-screen coordinates via `np.interp` |
+| **Touch-Free Cursor Control** | Maps an ergonomic active bounding box (`100, 70 → 540, 380`) inside the `640×480` mirrored webcam frame to full-screen coordinates via `np.interp` with a `10 px` anti-jitter deadzone |
 | **Pinch-to-Click with Hysteresis** | Separate activate (`< 25 px`) and release (`> 40 px`) thresholds eliminate click chatter; quick pinch triggers left-click (`0.45s` cooldown), while holding `>= 0.35s` engages drag-and-drop |
 | **Two-Finger Vertical Scroll** | Smooth scrolling driven by `TWO_FINGER_SCROLL` vertical fingertip motion |
 | **Dynamic Swipe Navigation** | Sliding-window FIFO `SwipeDetector` (`window_size=8`, displacement `>= 80 px`, velocity `>= 280 px/s`, `0.6s` cooldown) triggers `Left` / `Right` slide navigation |
 | **Windows Master Volume Control** | Maps thumb–index pixel distance linearly to Windows system volume (`0%–100%`) via `pycaw` + `comtypes` with a live HUD level bar |
-| **Live Rule vs. ML Classifier Toggle** | Switch seamlessly between geometric `RuleGestureClassifier` and trained `MLGestureClassifier` (`models/gesture_model.pkl`) at runtime using `[c]` |
+| **Live Rule vs. ONNX / ML Toggle** | Switch seamlessly between geometric `RuleGestureClassifier` and `MLGestureClassifier` (`models/gesture_model.onnx` primary, `.pkl` fallback, `0.70` confidence guard) using `[c]` |
 | **Adaptive Signal Smoothing** | Cycle live between `OneEuroFilter`, `EMASmoother`, `SMASmoother`, and `RawPassThrough` using `[f]` |
 | **Safety Guardrails** | `FIST` / `NO_HAND` safety pause releases any active drag and freezes clicks; `pyautogui.FAILSAFE = True` aborts cleanly if the cursor hits a screen corner |
 
@@ -48,8 +48,9 @@ A real-time, touch-free desktop control system that translates webcam hand landm
 | :--- | :--- |
 | `1` / `2` / `3` / `4` | Switch mode: `MOUSE` / `SCROLL` / `VOLUME` / `PRESENTATION` |
 | `m` | Cycle to next operating mode |
-| `c` | Toggle classifier live between `Rule` and `ML` (`.pkl`) |
+| `c` | Toggle classifier live between `Rule` and `ONNX` (`.onnx` / `.pkl` with `0.70` confidence fallback) |
 | `f` | Cycle smoothing filter: `one_euro` → `ema` → `sma` → `raw` |
+| `l` | Toggle raw MediaPipe hand skeleton overlay on/off |
 | `q` | Clean exit (releases webcam, closes HUD, and releases any held mouse drag) |
 
 ### Supported Static & Dynamic Gestures
@@ -296,9 +297,8 @@ gesture-control-interface/
 ## 🗺️ Future Enhancements
 
 - **Multi-Subject LOSO Dataset:** Collect `user_2`–`user_5` landmark cohorts via `data/collect_landmarks.py` and re-run `experiments/cross_user_eval.py` for full Leave-One-Subject-Out generalization analysis.
-- **Direct ONNX Live Backend:** Wire `models/gesture_model.onnx` directly into `MLGestureClassifier` in `src/gesture_classifier.py` for sub-millisecond (`0.026 ms`) live ML inference.
 - **Dual-Hand Mode Switching:** Use `HandTracker(max_hands=2)` to let a secondary hand posture switch between `MOUSE`, `SCROLL`, `VOLUME`, and `PRESENTATION` hands-free.
-- **Angle-Augmented Training Data:** Record `OPEN_PALM` and `PINCH` across varied wrist roll/pitch angles to close the live ML confidence gap.
+- **Angle-Augmented Training Data:** Record `OPEN_PALM` and `PINCH` across varied wrist roll/pitch angles to further raise live ML confidence above `0.70`.
 - **Demo GIF Capture:** Record a lightweight `demo/demo.gif` showcasing live HUD modes, pinch-drag, swipe navigation, and volume control.
 
 ---
