@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import warnings
+
+warnings.filterwarnings(
+    "ignore",
+    message=".*enable_iterative_imputer.*",
+    category=UserWarning,
+)
+
 import argparse
 import time
 from pathlib import Path
