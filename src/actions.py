@@ -134,4 +134,7 @@ class ActionExecutor:
 
     def release_all(self) -> None:
         """Release any held mouse buttons safely."""
-        self.set_drag(False)
+        try:
+            self.set_drag(False)
+        except pyautogui.FailSafeException:
+            self._is_dragging = False
