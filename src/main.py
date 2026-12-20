@@ -26,11 +26,19 @@ MODES = ("MOUSE", "SCROLL", "VOLUME", "PRESENTATION")
 SMOOTHER_NAMES = ("one_euro", "ema", "sma", "raw")
 
 FRAME_W, FRAME_H = 640, 480
+DISPLAY_W, DISPLAY_H = 960, 720
+WINDOW_NAME = "Gesture Control Interface (Press 'q' to quit)"
 BOX_X1, BOX_Y1 = 100, 70
 BOX_X2, BOX_Y2 = 540, 380
 
 DRAG_HOLD_SEC = 0.35
 SWIPE_BANNER_SEC = 1.0
+
+
+def _darken_strip(frame: np.ndarray, y1: int, y2: int, alpha: float = 0.55) -> None:
+    """Apply a semi-transparent dark backdrop to a horizontal HUD strip."""
+    roi = frame[y1:y2, :]
+    roi[:] = (roi.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
 
 
 def _draw_hud(
@@ -46,33 +54,47 @@ def _draw_hud(
     swipe_banner: Optional[str] = None,
 ) -> None:
     """Draw active bounding box, mode/gesture status, and controls on ``frame``."""
+    h, w = frame.shape[:2]
+    sx, sy = w / FRAME_W, h / FRAME_H
+
+    _darken_strip(frame, 0, int(74 * sy), alpha=0.60)
+    _darken_strip(frame, h - int(34 * sy), h, alpha=0.60)
+
     box_color = (0, 165, 255) if gesture == "FIST" else (0, 255, 0)
-    cv2.rectangle(frame, (BOX_X1, BOX_Y1), (BOX_X2, BOX_Y2), box_color, 2)
+    cv2.rectangle(
+        frame,
+        (int(BOX_X1 * sx), int(BOX_Y1 * sy)),
+        (int(BOX_X2 * sx), int(BOX_Y2 * sy)),
+        box_color,
+        2,
+    )
 
     status_color = (0, 140, 255) if gesture in ("FIST", "NO_HAND") else (0, 255, 0)
     drag_tag = " [DRAG]" if is_dragging else ""
     cv2.putText(
         frame,
         f"Mode: {mode} | Gesture: {gesture}{drag_tag}",
-        (12, 26),
+        (18, int(28 * sy)),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.62,
+        0.78,
         status_color,
         2,
+        cv2.LINE_AA,
     )
     cv2.putText(
         frame,
         f"FPS: {fps:.1f} | {classifier_tag} | {smoother_name} | Pinch: {pinch_dist:.1f}px",
-        (12, 52),
+        (18, int(58 * sy)),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        0.62,
         (255, 255, 0),
         1,
+        cv2.LINE_AA,
     )
 
     if mode == "VOLUME" and volume_scalar is not None:
         pct = int(round(volume_scalar * 100))
-        bar_x, bar_y, bar_w, bar_h = 24, 100, 24, 240
+        bar_x, bar_y, bar_w, bar_h = int(28 * sx), int(105 * sy), int(26 * sx), int(240 * sy)
         fill_h = int(bar_h * volume_scalar)
         cv2.rectangle(frame, (bar_x, bar_y), (bar_x + bar_w, bar_y + bar_h), (255, 255, 255), 2)
         cv2.rectangle(
@@ -85,32 +107,35 @@ def _draw_hud(
         cv2.putText(
             frame,
             f"{pct}%",
-            (bar_x - 4, bar_y + bar_h + 24),
+            (bar_x - 4, bar_y + bar_h + 28),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
+            0.65,
             (0, 255, 0),
             2,
+            cv2.LINE_AA,
         )
 
     if swipe_banner:
         cv2.putText(
             frame,
             swipe_banner,
-            (int(FRAME_W * 0.34), 95),
+            (int(w * 0.36), int(105 * sy)),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.85,
+            1.05,
             (0, 255, 255),
             2,
+            cv2.LINE_AA,
         )
 
     cv2.putText(
         frame,
         "Keys: [1-4] Mode | [m] Mode | [c] Clf | [f] Filter | [q] Quit",
-        (12, FRAME_H - 12),
+        (18, h - int(12 * sy)),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.46,
-        (220, 220, 220),
+        0.58,
+        (235, 235, 235),
         1,
+        cv2.LINE_AA,
     )
 
 
@@ -120,6 +145,9 @@ def main() -> None:
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_H)
     if not cap.isOpened():
         raise RuntimeError("Could not open webcam (index 0).")
+
+    cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
+    cv2.resizeWindow(WINDOW_NAME, DISPLAY_W, DISPLAY_H)
 
     mode_idx = 0
     smoother_idx = 0
@@ -137,6 +165,7 @@ def main() -> None:
     last_swipe_event: Optional[str] = None
     last_swipe_time: float = 0.0
     prev_time = time.perf_counter()
+    smooth_fps = 30.0
 
     with HandTracker(max_hands=2, model_complexity=0) as tracker:
         try:
@@ -153,7 +182,8 @@ def main() -> None:
                 res = classifier.classify(positions, handedness=handedness)
 
                 now = time.perf_counter()
-                fps = 1.0 / max(now - prev_time, 1e-6)
+                inst_fps = 1.0 / max(now - prev_time, 1e-6)
+                smooth_fps = 0.9 * smooth_fps + 0.1 * inst_fps
                 prev_time = now
 
                 mode = MODES[mode_idx]
@@ -247,20 +277,21 @@ def main() -> None:
                     if last_swipe_event and (now - last_swipe_time <= SWIPE_BANNER_SEC)
                     else None
                 )
+                display_frame = cv2.resize(frame, (DISPLAY_W, DISPLAY_H), interpolation=cv2.INTER_LINEAR)
                 _draw_hud(
-                    frame=frame,
+                    frame=display_frame,
                     mode=mode,
                     smoother_name=SMOOTHER_NAMES[smoother_idx],
                     classifier_tag=classifier_tag,
                     gesture=gesture,
                     pinch_dist=res.pinch_distance,
-                    fps=fps,
+                    fps=smooth_fps,
                     is_dragging=actions.is_dragging,
                     volume_scalar=last_volume_scalar,
                     swipe_banner=swipe_banner,
                 )
 
-                cv2.imshow("Gesture Control Interface (Press 'q' to quit)", frame)
+                cv2.imshow(WINDOW_NAME, display_frame)
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q"):
                     break
