@@ -88,8 +88,12 @@ class ActionExecutor:
             pyautogui.mouseDown(_pause=False)
             self._is_dragging = True
         elif not should_drag and self._is_dragging:
-            pyautogui.mouseUp(_pause=False)
-            self._is_dragging = False
+            try:
+                pyautogui.mouseUp(_pause=False)
+            except pyautogui.FailSafeException:
+                pass
+            finally:
+                self._is_dragging = False
 
     def scroll(self, delta_y: float) -> None:
         """Scroll vertically based on ``delta_y`` (positive = up, negative = down)."""
