@@ -39,7 +39,7 @@ MIN_ML_CONFIDENCE = 0.70
 def _darken_strip(frame: np.ndarray, y1: int, y2: int, alpha: float = 0.55) -> None:
     """Apply a semi-transparent dark backdrop to a horizontal HUD strip."""
     roi = frame[y1:y2, :]
-    roi[:] = (roi.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
+    cv2.convertScaleAbs(roi, alpha=1.0 - alpha, dst=roi)
 
 
 def _draw_pointer_overlay(
