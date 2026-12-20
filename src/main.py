@@ -17,6 +17,7 @@ if __package__ is None or __package__ == "":
         sys.path.insert(0, _REPO_ROOT)
 
 from src.actions import ActionExecutor
+from src.dynamic_gestures import SwipeDetector
 from src.gesture_classifier import MLGestureClassifier, RuleGestureClassifier
 from src.hand_tracker import HandTracker
 from src.smoother import create_smoother
@@ -29,7 +30,7 @@ BOX_X1, BOX_Y1 = 100, 70
 BOX_X2, BOX_Y2 = 540, 380
 
 DRAG_HOLD_SEC = 0.35
-SLIDE_SWIPE_PX = 45.0
+SWIPE_BANNER_SEC = 1.0
 
 
 def _draw_hud(
@@ -42,6 +43,7 @@ def _draw_hud(
     fps: float,
     is_dragging: bool,
     volume_scalar: Optional[float],
+    swipe_banner: Optional[str] = None,
 ) -> None:
     """Draw active bounding box, mode/gesture status, and controls on ``frame``."""
     box_color = (0, 165, 255) if gesture == "FIST" else (0, 255, 0)
@@ -90,6 +92,17 @@ def _draw_hud(
             2,
         )
 
+    if swipe_banner:
+        cv2.putText(
+            frame,
+            swipe_banner,
+            (int(FRAME_W * 0.34), 95),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.85,
+            (0, 255, 255),
+            2,
+        )
+
     cv2.putText(
         frame,
         "Keys: [1-4] Mode | [m] Mode | [c] Clf | [f] Filter | [q] Quit",
@@ -115,12 +128,14 @@ def main() -> None:
     ml_classifier = MLGestureClassifier()
     use_ml = False
     actions = ActionExecutor(click_cooldown=0.45, slide_cooldown=0.80)
+    swipe_detector = SwipeDetector(window_size=8, min_displacement_px=80.0, min_velocity_px_s=280.0, cooldown_sec=0.6)
 
     pinch_start_time: Optional[float] = None
     drag_engaged = False
     prev_scroll_y: Optional[float] = None
-    prev_slide_x: Optional[float] = None
     last_volume_scalar: Optional[float] = None
+    last_swipe_event: Optional[str] = None
+    last_swipe_time: float = 0.0
     prev_time = time.perf_counter()
 
     with HandTracker(max_hands=2, model_complexity=0) as tracker:
@@ -153,14 +168,13 @@ def main() -> None:
                 if gesture in ("NO_HAND", "FIST"):
                     actions.release_all()
                     smoother.reset()
+                    swipe_detector.reset()
                     pinch_start_time = None
                     drag_engaged = False
                     prev_scroll_y = None
-                    prev_slide_x = None
                 else:
-                    # Index tip (8) and wrist (0)
+                    # Index tip (8)
                     ix, iy = positions[8][1], positions[8][2]
-                    wx = positions[0][1]
 
                     if mode == "MOUSE":
                         raw_sx = float(np.interp(ix, [BOX_X1, BOX_X2], [0, actions.screen_width - 1]))
@@ -218,20 +232,21 @@ def main() -> None:
                         pinch_start_time = None
                         drag_engaged = False
                         prev_scroll_y = None
-                        if gesture in ("OPEN_PALM", "PRESENTATION_SELECT"):
-                            if prev_slide_x is not None:
-                                dx = wx - prev_slide_x
-                                if dx >= SLIDE_SWIPE_PX:
-                                    actions.next_slide()
-                                    prev_slide_x = float(wx)
-                                elif dx <= -SLIDE_SWIPE_PX:
-                                    actions.prev_slide()
-                                    prev_slide_x = float(wx)
-                            else:
-                                prev_slide_x = float(wx)
-                        else:
-                            prev_slide_x = None
+                        swipe_event = swipe_detector.update(ix, t=now)
+                        if swipe_event == "SWIPE_RIGHT":
+                            actions.next_slide()
+                            last_swipe_event = swipe_event
+                            last_swipe_time = now
+                        elif swipe_event == "SWIPE_LEFT":
+                            actions.prev_slide()
+                            last_swipe_event = swipe_event
+                            last_swipe_time = now
 
+                swipe_banner = (
+                    last_swipe_event
+                    if last_swipe_event and (now - last_swipe_time <= SWIPE_BANNER_SEC)
+                    else None
+                )
                 _draw_hud(
                     frame=frame,
                     mode=mode,
@@ -242,6 +257,7 @@ def main() -> None:
                     fps=fps,
                     is_dragging=actions.is_dragging,
                     volume_scalar=last_volume_scalar,
+                    swipe_banner=swipe_banner,
                 )
 
                 cv2.imshow("Gesture Control Interface (Press 'q' to quit)", frame)
@@ -252,10 +268,12 @@ def main() -> None:
                     mode_idx = int(chr(key)) - 1
                     actions.release_all()
                     smoother.reset()
+                    swipe_detector.reset()
                 elif key == ord("m"):
                     mode_idx = (mode_idx + 1) % len(MODES)
                     actions.release_all()
                     smoother.reset()
+                    swipe_detector.reset()
                 elif key == ord("c"):
                     if ml_classifier.available:
                         use_ml = not use_ml
