@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -20,7 +20,7 @@ from src.actions import ActionExecutor
 from src.dynamic_gestures import SwipeDetector
 from src.gesture_classifier import MLGestureClassifier, RuleGestureClassifier
 from src.hand_tracker import HandTracker
-from src.smoother import create_smoother
+from src.smoother import OneEuroFilter, create_smoother
 
 MODES = ("MOUSE", "SCROLL", "VOLUME", "PRESENTATION")
 SMOOTHER_NAMES = ("one_euro", "ema", "sma", "raw")
@@ -41,6 +41,48 @@ def _darken_strip(frame: np.ndarray, y1: int, y2: int, alpha: float = 0.55) -> N
     roi[:] = (roi.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
 
 
+def _draw_pointer_overlay(
+    frame: np.ndarray,
+    cursor_pt: Optional[Tuple[int, int]],
+    thumb_pt: Optional[Tuple[int, int]],
+    gesture: str,
+    is_dragging: bool,
+    sx: float,
+    sy: float,
+) -> None:
+    """Draw anti-aliased fingertip target dot and thumb-index pinch indicator."""
+    if cursor_pt is None:
+        return
+
+    ix, iy = int(cursor_pt[0] * sx), int(cursor_pt[1] * sy)
+
+    if thumb_pt is not None:
+        tx, ty = int(thumb_pt[0] * sx), int(thumb_pt[1] * sy)
+        if is_dragging:
+            pinch_color = (0, 140, 255)
+        elif gesture == "PINCH":
+            pinch_color = (0, 255, 0)
+        else:
+            pinch_color = (255, 220, 100)
+
+        cv2.line(frame, (tx, ty), (ix, iy), pinch_color, 2, cv2.LINE_AA)
+        mx, my = (tx + ix) // 2, (ty + iy) // 2
+        ring_r = 10 if gesture == "PINCH" else 6
+        cv2.circle(frame, (mx, my), ring_r, pinch_color, 2, cv2.LINE_AA)
+
+    if is_dragging:
+        dot_color = (0, 140, 255)
+    elif gesture == "PINCH":
+        dot_color = (0, 255, 0)
+    elif gesture == "FIST":
+        dot_color = (0, 165, 255)
+    else:
+        dot_color = (0, 255, 255)
+
+    cv2.circle(frame, (ix, iy), 14, dot_color, 2, cv2.LINE_AA)
+    cv2.circle(frame, (ix, iy), 5, dot_color, -1, cv2.LINE_AA)
+
+
 def _draw_hud(
     frame: np.ndarray,
     mode: str,
@@ -52,10 +94,22 @@ def _draw_hud(
     is_dragging: bool,
     volume_scalar: Optional[float],
     swipe_banner: Optional[str] = None,
+    cursor_pt: Optional[Tuple[int, int]] = None,
+    thumb_pt: Optional[Tuple[int, int]] = None,
 ) -> None:
     """Draw active bounding box, mode/gesture status, and controls on ``frame``."""
     h, w = frame.shape[:2]
     sx, sy = w / FRAME_W, h / FRAME_H
+
+    _draw_pointer_overlay(
+        frame=frame,
+        cursor_pt=cursor_pt,
+        thumb_pt=thumb_pt,
+        gesture=gesture,
+        is_dragging=is_dragging,
+        sx=sx,
+        sy=sy,
+    )
 
     _darken_strip(frame, 0, int(74 * sy), alpha=0.60)
     _darken_strip(frame, h - int(34 * sy), h, alpha=0.60)
@@ -152,6 +206,8 @@ def main() -> None:
     mode_idx = 0
     smoother_idx = 0
     smoother = create_smoother(SMOOTHER_NAMES[smoother_idx])
+    hud_index_smoother = OneEuroFilter(min_cutoff=1.2, beta=0.01, d_cutoff=1.0)
+    hud_thumb_smoother = OneEuroFilter(min_cutoff=1.2, beta=0.01, d_cutoff=1.0)
     classifier = RuleGestureClassifier(pinch_activate_px=25.0, pinch_release_px=40.0)
     ml_classifier = MLGestureClassifier()
     use_ml = False
@@ -199,6 +255,9 @@ def main() -> None:
                     actions.release_all()
                     smoother.reset()
                     swipe_detector.reset()
+                    if gesture == "NO_HAND":
+                        hud_index_smoother.reset()
+                        hud_thumb_smoother.reset()
                     pinch_start_time = None
                     drag_engaged = False
                     prev_scroll_y = None
@@ -278,6 +337,14 @@ def main() -> None:
                     else None
                 )
                 display_frame = cv2.resize(frame, (DISPLAY_W, DISPLAY_H), interpolation=cv2.INTER_LINEAR)
+                if positions:
+                    h_ix, h_iy = hud_index_smoother.update(positions[8][1], positions[8][2], t=now)
+                    h_tx, h_ty = hud_thumb_smoother.update(positions[4][1], positions[4][2], t=now)
+                    cursor_pt = (int(round(h_ix)), int(round(h_iy)))
+                    thumb_pt = (int(round(h_tx)), int(round(h_ty)))
+                else:
+                    cursor_pt = None
+                    thumb_pt = None
                 _draw_hud(
                     frame=display_frame,
                     mode=mode,
@@ -289,6 +356,8 @@ def main() -> None:
                     is_dragging=actions.is_dragging,
                     volume_scalar=last_volume_scalar,
                     swipe_banner=swipe_banner,
+                    cursor_pt=cursor_pt,
+                    thumb_pt=thumb_pt,
                 )
 
                 cv2.imshow(WINDOW_NAME, display_frame)
