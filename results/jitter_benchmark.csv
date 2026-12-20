@@ -1,0 +1,5 @@
+filter,stationary_std_px,step3_lag_err_px,sweep_rms_err_px
+Raw,3.3914,5.5122,4.3353
+SMA(5),1.4443,78.8314,50.4107
+EMA(0.28),1.2535,106.3194,58.517
+OneEuro,1.0125,6.9857,22.4066
