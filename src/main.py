@@ -17,7 +17,7 @@ if __package__ is None or __package__ == "":
         sys.path.insert(0, _REPO_ROOT)
 
 from src.actions import ActionExecutor
-from src.gesture_classifier import RuleGestureClassifier
+from src.gesture_classifier import MLGestureClassifier, RuleGestureClassifier
 from src.hand_tracker import HandTracker
 from src.smoother import create_smoother
 
@@ -36,6 +36,7 @@ def _draw_hud(
     frame: np.ndarray,
     mode: str,
     smoother_name: str,
+    classifier_tag: str,
     gesture: str,
     pinch_dist: float,
     fps: float,
@@ -59,10 +60,10 @@ def _draw_hud(
     )
     cv2.putText(
         frame,
-        f"FPS: {fps:.1f} | Smoother: {smoother_name} | Pinch: {pinch_dist:.1f}px",
+        f"FPS: {fps:.1f} | {classifier_tag} | {smoother_name} | Pinch: {pinch_dist:.1f}px",
         (12, 52),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.52,
+        0.48,
         (255, 255, 0),
         1,
     )
@@ -91,10 +92,10 @@ def _draw_hud(
 
     cv2.putText(
         frame,
-        "Keys: [1-4] Mode | [m] Next Mode | [f] Filter | [q] Quit",
+        "Keys: [1-4] Mode | [m] Mode | [c] Clf | [f] Filter | [q] Quit",
         (12, FRAME_H - 12),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        0.46,
         (220, 220, 220),
         1,
     )
@@ -111,6 +112,8 @@ def main() -> None:
     smoother_idx = 0
     smoother = create_smoother(SMOOTHER_NAMES[smoother_idx])
     classifier = RuleGestureClassifier(pinch_activate_px=25.0, pinch_release_px=40.0)
+    ml_classifier = MLGestureClassifier()
+    use_ml = False
     actions = ActionExecutor(click_cooldown=0.45, slide_cooldown=0.80)
 
     pinch_start_time: Optional[float] = None
@@ -139,7 +142,13 @@ def main() -> None:
                 prev_time = now
 
                 mode = MODES[mode_idx]
-                gesture = res.label
+                if use_ml and ml_classifier.available and positions:
+                    vec_63 = tracker.get_normalized_vector(hand_idx=0)
+                    gesture, ml_conf = ml_classifier.predict(vec_63)
+                    classifier_tag = f"ML ({ml_conf:.2f})"
+                else:
+                    gesture = res.label
+                    classifier_tag = "Rule"
 
                 if gesture in ("NO_HAND", "FIST"):
                     actions.release_all()
@@ -227,6 +236,7 @@ def main() -> None:
                     frame=frame,
                     mode=mode,
                     smoother_name=SMOOTHER_NAMES[smoother_idx],
+                    classifier_tag=classifier_tag,
                     gesture=gesture,
                     pinch_dist=res.pinch_distance,
                     fps=fps,
@@ -246,6 +256,9 @@ def main() -> None:
                     mode_idx = (mode_idx + 1) % len(MODES)
                     actions.release_all()
                     smoother.reset()
+                elif key == ord("c"):
+                    if ml_classifier.available:
+                        use_ml = not use_ml
                 elif key == ord("f"):
                     smoother_idx = (smoother_idx + 1) % len(SMOOTHER_NAMES)
                     smoother = create_smoother(SMOOTHER_NAMES[smoother_idx])
