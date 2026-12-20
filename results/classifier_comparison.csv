@@ -1,0 +1,3 @@
+model,accuracy,macro_f1,latency_ms_per_sample,train_time_s,train_samples,test_samples
+RandomForest,0.996667,0.996666,25.364884,0.2404,1200,300
+MLP,0.976667,0.976594,0.241746,0.105,1200,300
